@@ -1021,6 +1021,13 @@
   "svc_receipt_ok": "Receipt data loaded. Check the amount and the servicer before saving.",
   "svc_receipt_qr_only": "Only the receipt number, amount and time were read. Fill in the servicer and other details.",
   "svc_receipt_servicer_matched": "Servicer recognised: {{name}}.",
-  "svc_receipt_servicer_new": "The servicer on the receipt is not in the list — \"Other\" was selected. After saving, the Add servicer form will open."
+  "svc_receipt_servicer_new": "The servicer on the receipt is not in the list — \"Other\" was selected. After saving, the Add servicer form will open.",
+  "report_date_from_ph": "from start of use",
+  "report_period_hint": "If \"From date\" is left empty, the report covers the whole record: for vehicles from the purchase date (or, if not entered, from the vehicle's first entry in the app), for drivers from their first entry. Enter a date for a shorter period.",
+  "report_pdf_period_from_start": "from the beginning",
+  "fuel_pick": "— select —",
+  "fuel_type_required": "Select the fuel type.",
+  "fuel_mismatch_scan_confirm": "WARNING: the fuel type on the receipt ({{receipt}}) does not match vehicle {{plate}} ({{vehicle}}).\n\nYou may have scanned the wrong receipt or selected the wrong vehicle.\n\nOK — continue with this receipt\nCancel — discard the scanned receipt",
+  "fuel_mismatch_save_confirm": "WARNING: the selected fuel type ({{fuel}}) does not match vehicle {{plate}} ({{vehicle}}).\n\nOK — save anyway\nCancel — go back to the form",
+  "fuel_mismatch_scan_discarded": "The scanned receipt was discarded. Scan the correct receipt or enter the data manually."
 }
-

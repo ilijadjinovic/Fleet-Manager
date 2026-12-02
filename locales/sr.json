@@ -1021,6 +1021,13 @@
   "svc_receipt_ok": "Podaci sa računa su učitani. Proverite iznos i servisera pre snimanja.",
   "svc_receipt_qr_only": "Pročitani su samo broj računa, iznos i vreme. Dopišite servisera i ostale podatke.",
   "svc_receipt_servicer_matched": "Prepoznat serviser: {{name}}.",
-  "svc_receipt_servicer_new": "Serviser sa računa nije na listi — izabrano je „Drugo“. Posle snimanja otvoriće se forma za dodavanje servisera."
+  "svc_receipt_servicer_new": "Serviser sa računa nije na listi — izabrano je „Drugo“. Posle snimanja otvoriće se forma za dodavanje servisera.",
+  "report_date_from_ph": "od početka korišćenja",
+  "report_period_hint": "Ako polje „Od datuma“ ostane prazno, izveštaj obuhvata celu evidenciju: za vozila od datuma nabavke (a ako nije upisan, od prvog unosa vozila u aplikaciju), za vozače od njihovog prvog unosa. Za kraći period upišite datum.",
+  "report_pdf_period_from_start": "od početka",
+  "fuel_pick": "— izaberite —",
+  "fuel_type_required": "Izaberite vrstu goriva.",
+  "fuel_mismatch_scan_confirm": "UPOZORENJE: vrsta goriva na računu ({{receipt}}) ne slaže se sa vozilom {{plate}} ({{vehicle}}).\n\nMožda ste skenirali pogrešan račun ili izabrali pogrešno vozilo.\n\nOK — nastavi unos sa ovim računom\nOtkaži — odbaci skenirani račun",
+  "fuel_mismatch_save_confirm": "UPOZORENJE: izabrana vrsta goriva ({{fuel}}) ne slaže se sa vozilom {{plate}} ({{vehicle}}).\n\nOK — snimi unos ipak\nOtkaži — vrati se na formu",
+  "fuel_mismatch_scan_discarded": "Skenirani račun je odbačen. Skenirajte ispravan račun ili unesite podatke ručno."
 }
-

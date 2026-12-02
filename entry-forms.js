@@ -20,6 +20,38 @@ import { findReceiptDuplicate, saveTripEntry, DuplicateReceiptError, normalizeRe
 import { COST_TYPES, COST_META, esc } from "./entries-view.js";
 import { attachDateMask, todayDMY, collectDates, validateDateTimeFields } from "./date-input.js";
 
+// ── VRSTA GORIVA PREMA VOZILU ─────────────────────────────────
+// Vrste goriva vozila uključuju i hibride, a forma za točenje ih nema —
+// zato se vozilo preslikava na vrstu goriva koja se stvarno toči.
+// hybrid_tng_cng → TNG (LPG) podrazumevano; korisnik može ručno na CNG.
+const VEHICLE_FUEL_DEFAULT = {
+  petrol: "petrol", diesel: "diesel", lpg: "lpg", cng: "cng", electric: "electric",
+  hybrid_petrol: "petrol", hybrid_diesel: "diesel", hybrid_tng_cng: "lpg",
+};
+// Koje vrste goriva sa računa se slažu sa vozilom (hibridi mogu i na struju)
+const VEHICLE_FUEL_ACCEPTED = {
+  petrol: ["petrol"], diesel: ["diesel"], lpg: ["lpg"], cng: ["cng"], electric: ["electric"],
+  hybrid_petrol: ["petrol", "electric"], hybrid_diesel: ["diesel", "electric"],
+  hybrid_tng_cng: ["lpg", "cng", "electric"],
+};
+export const FUEL_FORM_TYPES = ["diesel", "petrol", "lpg", "cng", "electric"];
+
+export function defaultFuelTypeForVehicle(v) {
+  return VEHICLE_FUEL_DEFAULT[v?.fuelType] || "";
+}
+// true samo kad je vrsta goriva vozila poznata, a izabrana/skenirana se ne slaže
+export function isFuelMismatch(v, fuelType) {
+  const accepted = VEHICLE_FUEL_ACCEPTED[v?.fuelType];
+  if (!accepted || !fuelType) return false;
+  return !accepted.includes(fuelType);
+}
+export function fuelTypeOptionsHTML(selected = "") {
+  return `<option value="">${t("fuel_pick")}</option>` +
+    FUEL_FORM_TYPES.map(k => `<option value="${k}" ${k === selected ? "selected" : ""}>${t("fuel_" + k)}</option>`).join("");
+}
+export function vehiclePlateOf(v) { return v?.plate || v?.licensePlate || ""; }
+export function vehicleFuelLabel(v) { return v?.fuelType ? t("fuel_" + v.fuelType) : "—"; }
+
 // ── POMOĆNE ───────────────────────────────────────────────────
 function setField(id, value) {
   const el = document.getElementById(id);
@@ -295,6 +327,7 @@ export async function openAdminEntryForm(kind, { vehicleId = null, onSaved = nul
   const { vehicles, drivers } = lists;
 
   const isFuel = kind === "fuel";
+  const preFuel = defaultFuelTypeForVehicle(vehicles.find(v => v.id === vehicleId));
   const fuelFields = `
     <button type="button" id="af-scan-btn" class="btn btn--secondary btn--full">${t("receipt_scan_btn")}</button>
     <p id="af-scan-status" class="scan-status hidden"></p>
@@ -302,7 +335,7 @@ export async function openAdminEntryForm(kind, { vehicleId = null, onSaved = nul
       <div class="form-group">
         <label class="form-label">${t("trip_fuel_type")} *</label>
         <select id="af-fuelType" class="form-select">
-          ${["diesel", "petrol", "lpg", "cng", "electric"].map(k => `<option value="${k}">${t("fuel_" + k)}</option>`).join("")}
+          ${fuelTypeOptionsHTML(preFuel)}
         </select>
       </div>
       <div class="form-group">
@@ -359,7 +392,47 @@ export async function openAdminEntryForm(kind, { vehicleId = null, onSaved = nul
   openModal(t(isFuel ? "admin_entry_fuel_add" : "admin_entry_cost_add"), bodyHTML, () => save());
 
   let costScanner = null;
-  const fuelScan = { url: null, source: "manual", pib: null, object: null, items: null };
+  const fuelScan = { url: null, source: "manual", pib: null, object: null, items: null,
+                     scannedFuelType: null,   // vrsta goriva pročitana sa računa
+                     ack: null };             // "vozilo|gorivo" za koje je upozorenje potvrđeno
+
+  const selectedVehicle = () => vehicles.find(v => v.id === document.getElementById("ae-vehicle")?.value) || null;
+  const setScanStatus = (msg, k = "info") => {
+    const el = document.getElementById("af-scan-status");
+    if (!el) return;
+    el.textContent = msg;
+    el.className = `scan-status scan-status--${k}`;
+  };
+
+  // Odbacuje skenirani račun: briše sva polja koja je skeniranje popunilo
+  function discardScan() {
+    Object.assign(fuelScan, { url: null, source: "manual", pib: null, object: null, items: null,
+                              scannedFuelType: null, ack: null });
+    ["af-receiptNo", "af-fuelCost", "af-receiptTime", "af-fuelAmount", "af-pricePerL",
+     "af-fuelStation", "af-fuelStationAddress"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) { el.value = ""; delete el.dataset.manual; }
+    });
+    const sel = document.getElementById("af-fuelType");
+    if (sel) sel.value = defaultFuelTypeForVehicle(selectedVehicle());
+    setScanStatus(t("fuel_mismatch_scan_discarded"), "warn");
+  }
+
+  // Obavezno upozorenje: vrsta goriva sa računa se ne slaže sa vozilom.
+  // true = nastavlja se (ili nema neslaganja), false = račun je odbačen.
+  function checkScanFuelMatch() {
+    const v = selectedVehicle();
+    const scanned = fuelScan.scannedFuelType;
+    if (!v || !scanned || !isFuelMismatch(v, scanned)) return true;
+    const key = `${v.id}|${scanned}`;
+    if (fuelScan.ack === key) return true;
+    const ok = window.confirm(t("fuel_mismatch_scan_confirm", {
+      receipt: t("fuel_" + scanned), plate: vehiclePlateOf(v), vehicle: vehicleFuelLabel(v),
+    }));
+    if (ok) { fuelScan.ack = key; return true; }
+    discardScan();
+    return false;
+  }
 
   setTimeout(() => {
     attachDateMask("ae-date");
@@ -368,6 +441,13 @@ export async function openAdminEntryForm(kind, { vehicleId = null, onSaved = nul
 
     // cena po litru se računa dok je polje prazno / nije ručno menjano
     if (isFuel) {
+      // Promena vozila → vrsta goriva se postavlja prema vozilu (osim ako je
+      // popunjena sa skeniranog računa — račun ima prednost, ali se proverava)
+      document.getElementById("ae-vehicle")?.addEventListener("change", () => {
+        if (fuelScan.scannedFuelType) { checkScanFuelMatch(); return; }
+        const sel = document.getElementById("af-fuelType");
+        if (sel) sel.value = defaultFuelTypeForVehicle(selectedVehicle());
+      });
       const calc = () => {
         const a = parseFloat(document.getElementById("af-fuelAmount")?.value);
         const c = parseFloat(document.getElementById("af-fuelCost")?.value);
@@ -400,6 +480,7 @@ export async function openAdminEntryForm(kind, { vehicleId = null, onSaved = nul
       if (dup.duplicate) { setStatus(duplicateMessage(qr.pfr, dup.duplicate), "error"); return; }
 
       state.url = text.trim(); state.source = "qr";
+      state.scannedFuelType = null; state.ack = null;
       setField("af-receiptNo", qr.pfr);
       setField("af-fuelCost", qr.amount);
       setField("af-receiptTime", qr.dateTime);
@@ -426,6 +507,7 @@ export async function openAdminEntryForm(kind, { vehicleId = null, onSaved = nul
       })) : null;
         if (fuelItem) {
           setField("af-fuelType", fuelItem.fuelType);
+          if (fuelItem.fuelType && FUEL_FORM_TYPES.includes(fuelItem.fuelType)) state.scannedFuelType = fuelItem.fuelType;
           setField("af-fuelAmount", fuelItem.quantity);
           if (fuelItem.total > 0) setField("af-fuelCost", fuelItem.total);
           const pEl = document.getElementById("af-pricePerL");
@@ -436,6 +518,7 @@ export async function openAdminEntryForm(kind, { vehicleId = null, onSaved = nul
         if (!fuelItem) notes.push(t("receipt_scan_no_fuel_item"));
         else if (items.length > 1) notes.push(t("receipt_scan_extra_items", { total: (r.total || qr.amount).toFixed(2) }));
         setStatus(notes.length ? notes.join(" ") : t("receipt_scan_ok"), notes.length ? "warn" : "ok");
+        checkScanFuelMatch();   // upozorenje ako se gorivo na računu ne slaže sa vozilom
       } catch (e) {
         console.warn("Učitavanje računa nije uspelo:", e.message, e.diag || "");
         setStatus(`${t("receipt_scan_qr_only")} (${e.message})`, "warn");
@@ -474,6 +557,18 @@ export async function openAdminEntryForm(kind, { vehicleId = null, onSaved = nul
         const fuelCost    = parseFloat(document.getElementById("af-fuelCost")?.value);
         const fuelStation = document.getElementById("af-fuelStation")?.value.trim();
         if (!fuelAmount || !fuelCost || !fuelStation) { showError("ae-error", t("required_field")); return false; }
+        const fuelType = document.getElementById("af-fuelType")?.value;
+        if (!fuelType) { showError("ae-error", t("fuel_type_required")); return false; }
+        if (isFuelMismatch(vd.vehicle, fuelType)) {
+          const key = `${vd.vehicle.id}|${fuelType}`;
+          if (fuelScan.ack !== key) {
+            const ok = window.confirm(t("fuel_mismatch_save_confirm", {
+              fuel: t("fuel_" + fuelType), plate: vehiclePlateOf(vd.vehicle), vehicle: vehicleFuelLabel(vd.vehicle),
+            }));
+            if (!ok) return false;
+            fuelScan.ack = key;
+          }
+        }
         const receiptNo = normalizeReceiptNo(document.getElementById("af-receiptNo")?.value);
         if (receiptNo) {
           const dup = await checkDuplicate(receiptNo);
@@ -483,7 +578,7 @@ export async function openAdminEntryForm(kind, { vehicleId = null, onSaved = nul
         await saveTripEntry(S.companyId, {
           ...base,
           type: "fuel",
-          fuelType: document.getElementById("af-fuelType")?.value,
+          fuelType,
           fuelAmount, fuelCost,
           pricePerL: priceField > 0 ? priceField : fuelCost / fuelAmount,
           fuelStation,

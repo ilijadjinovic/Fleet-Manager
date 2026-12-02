@@ -26,7 +26,10 @@ import { tripEntryCard } from "./trips.js";
 import { scanQRCode, parseFiscalQR, fetchReceiptDetails, receiptWorkerConfigured } from "./receipt-scan.js";
 import { findReceiptDuplicate, saveTripEntry, DuplicateReceiptError, normalizeReceiptNo } from "./receipt-guard.js";
 import { COST_TYPES } from "./entries-view.js";
-import { costFieldsHTML, bindCostScanner } from "./entry-forms.js";
+import {
+  costFieldsHTML, bindCostScanner,
+  defaultFuelTypeForVehicle, isFuelMismatch, fuelTypeOptionsHTML, vehiclePlateOf, vehicleFuelLabel, FUEL_FORM_TYPES,
+} from "./entry-forms.js";
 
 // ── STANJE MODULA: aktivno zaduženje trenutnog vozača ─────────
 // Vozač može imati VIŠE aktivnih zaduženja istovremeno (npr. dva
@@ -1518,11 +1521,7 @@ function openFuelForm() {
       <div class="form-group">
         <label class="form-label">${t("trip_fuel_type")} *</label>
         <select id="tf-fuelType" class="form-select">
-          <option value="diesel">${t("fuel_diesel")}</option>
-          <option value="petrol">${t("fuel_petrol")}</option>
-          <option value="lpg">${t("fuel_lpg")}</option>
-          <option value="cng">${t("fuel_cng")}</option>
-          <option value="electric">${t("fuel_electric")}</option>
+          ${fuelTypeOptionsHTML(defaultFuelTypeForVehicle(activeVehicle))}
         </select>
       </div>
       <div class="form-group">
@@ -1574,7 +1573,7 @@ function openFuelForm() {
     <p id="fuel-form-error" class="login-error hidden"></p>
   `;
 
-  fuelScan = { url: null, source: "manual", pib: null, object: null, items: null };
+  fuelScan = { url: null, source: "manual", pib: null, object: null, items: null, scannedFuelType: null, ack: null };
   openModal(t("trip_with_fueling"), bodyHTML, () => saveFuelEntry());
 
   // Auto-izračun cene po litru (osim ako je cenu vozač upisao ručno)
@@ -1597,7 +1596,39 @@ function openFuelForm() {
 
 // ── SKENIRANJE FISKALNOG RAČUNA ───────────────────────────────
 // Stanje poslednjeg skeniranja (čuva se uz unos goriva)
-let fuelScan = { url: null, source: "manual", pib: null, object: null, items: null };
+let fuelScan = { url: null, source: "manual", pib: null, object: null, items: null,
+                 scannedFuelType: null,   // vrsta goriva pročitana sa računa
+                 ack: null };             // "vozilo|gorivo" za koje je upozorenje potvrđeno
+
+// Odbacuje skenirani račun: briše polja koja je skeniranje popunilo
+function discardFuelScan(setStatus) {
+  fuelScan = { url: null, source: "manual", pib: null, object: null, items: null, scannedFuelType: null, ack: null };
+  ["tf-receiptNo", "tf-fuelCost", "tf-receiptTime", "tf-fuelAmount", "tf-pricePerL",
+   "tf-fuelStation", "tf-fuelStationAddress"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) { el.value = ""; el.dataset.manual = ""; }
+  });
+  const sel = document.getElementById("tf-fuelType");
+  if (sel) sel.value = defaultFuelTypeForVehicle(activeVehicle);
+  setStatus(t("fuel_mismatch_scan_discarded"), "warn");
+}
+
+// Obavezno upozorenje: vrsta goriva sa računa se ne slaže sa vozilom.
+// true = nastavlja se (ili nema neslaganja), false = račun je odbačen.
+function checkScanFuelMatch(setStatus) {
+  const scanned = fuelScan.scannedFuelType;
+  if (!activeVehicle || !scanned || !isFuelMismatch(activeVehicle, scanned)) return true;
+  const key = `${activeVehicle.id}|${scanned}`;
+  if (fuelScan.ack === key) return true;
+  const ok = window.confirm(t("fuel_mismatch_scan_confirm", {
+    receipt: t("fuel_" + scanned),
+    plate: vehiclePlateOf(activeVehicle) || activeAssignment?.vehiclePlate || "",
+    vehicle: vehicleFuelLabel(activeVehicle),
+  }));
+  if (ok) { fuelScan.ack = key; return true; }
+  discardFuelScan(setStatus);
+  return false;
+}
 
 // Poruka "Račun X je već unet (datum, vozač, vozilo)"
 function duplicateReceiptMessage(pfr, existing) {
@@ -1656,6 +1687,8 @@ async function onScanReceipt() {
   // Podaci koji stoje u samom QR kodu
   fuelScan.url = text.trim();
   fuelScan.source = "qr";
+  fuelScan.scannedFuelType = null;
+  fuelScan.ack = null;
   fuelFormSet("tf-receiptNo", qr.pfr);
   fuelFormSet("tf-fuelCost", qr.amount);
   fuelFormSet("tf-receiptTime", qr.dateTime);
@@ -1697,6 +1730,7 @@ function applyReceiptDetails(r, qr, setStatus) {
 
   if (fuelItem) {
     fuelFormSet("tf-fuelType", fuelItem.fuelType);
+    if (fuelItem.fuelType && FUEL_FORM_TYPES.includes(fuelItem.fuelType)) fuelScan.scannedFuelType = fuelItem.fuelType;
     fuelFormSet("tf-fuelAmount", fuelItem.quantity);
     if (fuelItem.total > 0) fuelFormSet("tf-fuelCost", fuelItem.total);
     const pEl = document.getElementById("tf-pricePerL");
@@ -1710,6 +1744,7 @@ function applyReceiptDetails(r, qr, setStatus) {
   if (!fuelItem) notes.push(t("receipt_scan_no_fuel_item"));
   else if (items.length > 1) notes.push(t("receipt_scan_extra_items", { total: (r.total || qr.amount).toFixed(2) }));
   setStatus(notes.length ? notes.join(" ") : t("receipt_scan_ok"), notes.length ? "warn" : "ok");
+  checkScanFuelMatch(setStatus);   // upozorenje ako se gorivo na računu ne slaže sa vozilom
 }
 
 async function saveFuelEntry() {
@@ -1721,6 +1756,21 @@ async function saveFuelEntry() {
   if (!fuelAmount || !fuelCost || !fuelStation) {
     showEntryError("fuel-form-error", t("required_field"));
     return false;
+  }
+
+  const fuelType = document.getElementById("tf-fuelType")?.value;
+  if (!fuelType) { showEntryError("fuel-form-error", t("fuel_type_required")); return false; }
+  if (isFuelMismatch(activeVehicle, fuelType)) {
+    const key = `${activeVehicle.id}|${fuelType}`;
+    if (fuelScan.ack !== key) {
+      const ok = window.confirm(t("fuel_mismatch_save_confirm", {
+        fuel: t("fuel_" + fuelType),
+        plate: vehiclePlateOf(activeVehicle) || activeAssignment?.vehiclePlate || "",
+        vehicle: vehicleFuelLabel(activeVehicle),
+      }));
+      if (!ok) return false;
+      fuelScan.ack = key;
+    }
   }
 
   const currentKm = validateKmInput(document.getElementById("tf-currentKm")?.value, "fuel-form-error");
@@ -1746,7 +1796,7 @@ async function saveFuelEntry() {
       driverId:     S.profile?.driverId || null,
       driverUid:    S.user.uid,
       driverName:   activeAssignment.driverName,
-      fuelType:     document.getElementById("tf-fuelType")?.value,
+      fuelType,
       fuelAmount,
       fuelCost,
       pricePerL:    priceField > 0 ? priceField : (fuelAmount > 0 ? fuelCost / fuelAmount : null),

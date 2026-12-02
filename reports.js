@@ -92,7 +92,7 @@ export async function renderReports(container) {
         <div class="form-group">
           <label class="form-label">${t("report_date_from")}</label>
           <input id="rep-from" class="form-input" type="text" inputmode="numeric" maxlength="10"
-            placeholder="${datePlaceholder()}" value="${toDMY(defaultPeriodFrom())}" />
+            placeholder="${t("report_date_from_ph")}" value="" />
         </div>
         <div class="form-group">
           <label class="form-label">${t("report_date_to")}</label>
@@ -100,6 +100,7 @@ export async function renderReports(container) {
             placeholder="${datePlaceholder()}" value="${toDMY(new Date())}" />
         </div>
       </div>
+      <p class="form-hint">${t("report_period_hint")}</p>
     </div>
 
     <!-- IZVEŠTAJ PO VOZILU -->
@@ -313,7 +314,11 @@ async function generateVehicleReport(allVehicles) {
       const fuelings  = entries.filter(e => e.type === "fuel");
       const costs     = entries.filter(e => COST_TYPES.includes(e.type));
 
-      let y = drawHeader(pdf, company, from, to);
+      // Bez upisanog "Od": ceo period korišćenja ovog vozila
+      const periodFrom = from || vehicleUsageStart(vehicle, [assignments, services, entries, incidents], to);
+
+      let y = drawHeader(pdf, company, periodFrom, to);
+      y = drawVehicleBanner(pdf, vehicle, y);   // jasno na koje vozilo se odnosi sažetak
       y = drawCostSummarySection(pdf, services, fuelings, costs, y);
       y = drawVehicleSection(pdf, vehicle, y);
       y = drawEquipmentSection(pdf, vehicle, y);
@@ -326,7 +331,7 @@ async function generateVehicleReport(allVehicles) {
       drawPageNumber(pdf);
     }
 
-    const fileName = `fleet-vozila-${formatDateFile(from)}-${formatDateFile(to)}.pdf`;
+    const fileName = reportFileName("fleet-vozila", from, to);
     pdf.save(fileName);
     setStatus("");
     showToast(t("report_pdf_downloaded"), "success");
@@ -540,7 +545,7 @@ async function generateDriverReport(allDrivers) {
       drawPageNumber(pdf);
     }
 
-    const fileName = `fleet-vozaci-${formatDateFile(from)}-${formatDateFile(to)}.pdf`;
+    const fileName = reportFileName("fleet-vozaci", from, to);
     pdf.save(fileName);
     setStatus("");
     showToast(t("report_pdf_downloaded"), "success");
@@ -600,12 +605,47 @@ function drawHeader(pdf, company, from, to) {
   pdf.setFontSize(9);
   pdf.setTextColor(120);
   pdf.text(
-    `${t("report_pdf_period_label")}: ${formatDateSr(from)} — ${formatDateSr(to)}   |   ${t("report_pdf_generated_label")}: ${formatDateSr(new Date())}`,
+    `${t("report_pdf_period_label")}: ${from ? formatDateSr(from) : t("report_pdf_period_from_start")} — ${formatDateSr(to)}   |   ${t("report_pdf_generated_label")}: ${formatDateSr(new Date())}`,
     M, y
   );
   y += 8;
 
   return y;
+}
+
+// Istaknut red sa vozilom — odmah ispod zaglavlja, pre sažetka troškova
+function drawVehicleBanner(pdf, v, y) {
+  y = checkPageBreak(pdf, y, 16);
+  pdf.setFillColor(26, 39, 68);
+  pdf.rect(M, y - 5, PW, 11, "F");
+  pdf.setFont(REPORT_FONT, "bold");
+  pdf.setFontSize(13);
+  pdf.setTextColor(255);
+  const label = `${v.brand || ""} ${v.model || ""}`.trim();
+  pdf.text(`${label} — ${v.plate || v.licensePlate || ""}`, M + 3, y + 2.2);
+  return y + 14;
+}
+
+// Početak korišćenja vozila: datum nabavke, a ako nije upisan — datum prvog
+// unosa vozila u aplikaciju. Ako postoji zapis stariji od toga (unos unazad),
+// uzima se najraniji zapis, da zaglavlje ne bi protivrečilo podacima.
+function vehicleUsageStart(vehicle, collections, fallback) {
+  const base = toMillis(vehicle.purchaseDate) || toMillis(vehicle.createdAt);
+  const times = [base];
+  const dateFields = ["startDate", "serviceDate", "createdAt", "createdAt"];
+  collections.forEach((docs, i) => {
+    const first = docs[0];
+    if (first) times.push(toMillis(first[dateFields[i]]));
+  });
+  const valid = times.filter(ms => ms > 0);
+  return valid.length ? new Date(Math.min(...valid)) : fallback;
+}
+
+// Naziv PDF fajla: bez "Od" → "ceo-period"
+function reportFileName(prefix, from, to) {
+  return from
+    ? `${prefix}-${formatDateFile(from)}-${formatDateFile(to)}.pdf`
+    : `${prefix}-ceo-period-${formatDateFile(to)}.pdf`;
 }
 
 function drawSectionTitle(pdf, title, y, minFollow = 0) {
@@ -1453,7 +1493,7 @@ async function getDocsInPeriod(subcollection, dateField, from, to, extraWhere = 
     const q = query(
       collection(db, "companies", S.companyId, subcollection),
       ...extraWhere,
-      where(dateField, ">=", from),
+      ...(from ? [where(dateField, ">=", from)] : []),
       where(dateField, "<=", to),
       orderBy(dateField, "asc")
     );
@@ -1508,20 +1548,13 @@ function formatDateFile(date) {
   return `${date.getFullYear()}-${mm}-${dd}`;
 }
 
-// Podrazumevani period izveštaja: poslednjih 30 dana (do danas).
-// Ranije je podrazumevano bio "od 1. u mesecu", pa je prvog dana u mesecu
-// izveštaj izgledao prazan iako postoje unosi iz prethodnog meseca.
-function defaultPeriodFrom() {
-  const d = new Date();
-  d.setDate(d.getDate() - 30);
-  return d;
-}
-
+// Period izveštaja je podrazumevano CEO period korišćenja: prazno polje "Od"
+// znači "od početka" (from = null). Korisnik može da upiše datum za kraći period.
 // Čita i proverava polja "Od" / "Do". Pri grešci prikazuje poruku ISPOD
 // pogrešnog polja, stavlja fokus na njega i vraća null.
 function readReportPeriod() {
   const res = collectDates([
-    { id: "rep-from", required: true },
+    { id: "rep-from", required: false },
     { id: "rep-to",   required: true },
   ]);
   if (!res.ok) {
@@ -1531,7 +1564,7 @@ function readReportPeriod() {
 
   const from = res.values["rep-from"];
   const to   = res.values["rep-to"];
-  if (from > to) {
+  if (from && from > to) {
     const msg = t("date_err_range_to_before_from");
     setDateError("rep-to", msg, { focus: true });
     showToast(msg, "warning");
