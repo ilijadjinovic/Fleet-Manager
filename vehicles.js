@@ -29,6 +29,7 @@ import {
 } from "./service-status.js";
 import { incidentCard, scheduleServiceForIncident, openIncidentForm } from "./incidents.js";
 import { openAdminEntryForm } from "./entry-forms.js";
+import { findContextAt, serviceLinkFields } from "./assignment-context.js";
 import { COST_TYPES as COST_TYPES_V, COST_META as COST_META_V } from "./entries-view.js";
 import {
   detailButton, isAdminViewer,
@@ -2319,6 +2320,14 @@ export async function openServiceForm(vehicle, service = null, prefill = null, o
         ...scanner.read(rc.receiptNo),
       };
 
+      // Obavljen servis: informativna veza na zaduženje/vožnju koji su tada važili
+      // (servis je vezan samo za vozilo; veza služi za uvid, greška je ne sme blokirati)
+      if (isDoneRecord && !(isEdit && service.linkedAssignmentId)) {
+        try {
+          Object.assign(data, serviceLinkFields(await findContextAt(S.companyId, vehicle.id, serviceDateVal)));
+        } catch (e) { console.warn("Veza servisa sa zaduženjem nije upisana:", e.message); }
+      }
+
       // Stari zapis bez serviceItems ostaje bez tog polja dok se nešto ne čekira
       // (tako se ponašanje podsetnika za stare unose ne menja nehotice).
       if (!isEdit || st.serviceItems.length || Array.isArray(service.serviceItems)) {
@@ -2531,7 +2540,13 @@ async function openCompleteServiceModal(vehicle, service) {
       if (!rc.ok) return false;
       const w = readWorkshop("cs", servicers);
       const endKm = numOrNull("cs-endKm");
+      let linkFields = {};
+      if (!service.linkedAssignmentId) {
+        try { linkFields = serviceLinkFields(await findContextAt(S.companyId, vehicle.id, new Date())); }
+        catch (e) { console.warn("Veza servisa sa zaduženjem nije upisana:", e.message); }
+      }
       await updateDoc(doc(db, "companies", S.companyId, "services", service.id), {
+        ...linkFields,
         status: SERVICE_STATUS.DONE,
         endDate: dateOrNull("cs-endDate"),
         endKm,
@@ -2779,16 +2794,20 @@ function serviceItem(s, vehicle, canEdit) {
           ${statusBadge}
           ${todayBadge}
         </div>
-        <span class="service-item__date">${formatDate(s.serviceDate)}${s.serviceTime ? ` 🕒 ${s.serviceTime}` : ""}</span>
+        <div class="service-item__side">
+          <span class="service-item__date">${formatDate(s.serviceDate)}${s.serviceTime ? ` 🕒 ${s.serviceTime}` : ""}</span>
+          ${status === SERVICE_STATUS.DONE && s.cost ? `<span class="service-item__cost">${s.cost.toLocaleString()} RSD</span>` : ""}
+        </div>
       </div>
       ${serviceDetailText(s) ? `<div class="service-item__desc service-item__items">${escText(serviceDetailText(s))}</div>` : ""}
       ${workText ? `<div class="service-item__desc service-item__desc--clamp">${escText(workText)}</div>` : ""}
       <div class="service-item__meta">
         ${s.km ? `<span>📍 ${s.km.toLocaleString()} km</span>` : ""}
-        ${s.cost ? `<span>💰 ${s.cost.toLocaleString()} RSD</span>` : ""}
+        ${s.cost && status !== SERVICE_STATUS.DONE ? `<span>💰 ${s.cost.toLocaleString()} RSD</span>` : ""}
         ${s.workshop ? `<span>🔧 ${s.workshop}</span>` : ""}
         ${s.workshopAddress ? `<span>🏠 ${s.workshopAddress}</span>` : ""}
         ${itemsCount ? `<span>🧾 ${escText(t("det_items_chip", { n: itemsCount }))}</span>` : ""}
+        ${s.linkedDriverName ? `<span title="${escText(t("service_linked_driver"))}">👤 ${escText(s.linkedDriverName)}</span>` : ""}
       </div>
       ${s.endDate || s.endKm ? `<div class="service-item__next">${t("vehicle_service_end")}: ${formatDate(s.endDate)}${s.endKm ? " / " + s.endKm.toLocaleString() + " km" : ""}</div>` : ""}
       ${actions ? `<div class="service-item__actions">${actions}</div>` : ""}

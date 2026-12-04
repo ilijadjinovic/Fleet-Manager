@@ -6,9 +6,11 @@
 //   2) adminski unos goriva / troška za izabrano vozilo (i vozača)
 //      — za račune koje admin parka unosi umesto vozača
 //
-//  Adminski unosi se ne vezuju za zaduženje ni za vožnju, imaju
-//  datum računa (createdAt = izabrani datum), ne menjaju trenutnu
-//  kilometražu vozila i nose oznaku enteredByAdmin.
+//  Adminski unos se automatski pripisuje vozaču koji ima aktivno zaduženje
+//  na izabranom vozilu i kači se na njegovu trenutno otvorenu vožnju
+//  (assignmentId / tripId). Ako vozilo nije zaduženo, unos ostaje bez
+//  zaduženja. Imaju datum računa (createdAt = izabrani datum), ne menjaju
+//  trenutnu kilometražu vozila i nose oznaku enteredByAdmin.
 // ============================================================
 
 import { getVehicles, getDrivers } from "./firebase.js";
@@ -19,6 +21,7 @@ import { scanQRCode, parseFiscalQR, fetchReceiptDetails, receiptWorkerConfigured
 import { findReceiptDuplicate, saveTripEntry, DuplicateReceiptError, normalizeReceiptNo } from "./receipt-guard.js";
 import { COST_TYPES, COST_META, esc } from "./entries-view.js";
 import { attachDateMask, todayDMY, collectDates, validateDateTimeFields } from "./date-input.js";
+import { findOpenContext } from "./assignment-context.js";
 
 // ── VRSTA GORIVA PREMA VOZILU ─────────────────────────────────
 // Vrste goriva vozila uključuju i hibride, a forma za točenje ih nema —
@@ -282,6 +285,7 @@ export function vehicleDriverDateHTML(p, vehicles, drivers, preVehicleId = null)
         <select id="${p}-driver" class="form-select">
           <option value="">${t("admin_entry_no_driver")}</option>${dOpts}
         </select>
+        <div id="${p}-ctx-note" class="form-hint hidden"></div>
       </div>
     </div>
     <div class="form-group">
@@ -390,6 +394,27 @@ export async function openAdminEntryForm(kind, { vehicleId = null, onSaved = nul
   `;
 
   openModal(t(isFuel ? "admin_entry_fuel_add" : "admin_entry_cost_add"), bodyHTML, () => save());
+
+  // Izbor vozila → vozač sa aktivnim zaduženjem se bira automatski i zaključava
+  async function applyVehicleContext() {
+    const sel  = document.getElementById("ae-driver");
+    const note = document.getElementById("ae-ctx-note");
+    const veh  = document.getElementById("ae-vehicle")?.value;
+    if (!sel || !note) return;
+    const reset = () => { sel.disabled = false; note.classList.add("hidden"); note.textContent = ""; };
+    if (!veh) { reset(); return; }
+    let ctx = null;
+    try { ctx = await findOpenContext(S.companyId, veh); } catch (e) { console.warn(e.message); }
+    if (document.getElementById("ae-vehicle")?.value !== veh) return;   // u međuvremenu promenjeno vozilo
+    const a = ctx?.assignment;
+    if (!a) { reset(); sel.value = ""; return; }
+    if (a.driverId && [...sel.options].some(o => o.value === a.driverId)) sel.value = a.driverId;
+    sel.disabled = true;
+    note.textContent = t("admin_entry_auto_assigned", { driver: a.driverName || "—" });
+    note.classList.remove("hidden");
+  }
+  document.getElementById("ae-vehicle")?.addEventListener("change", applyVehicleContext);
+  if (vehicleId) applyVehicleContext();
 
   let costScanner = null;
   const fuelScan = { url: null, source: "manual", pib: null, object: null, items: null,
@@ -534,14 +559,20 @@ export async function openAdminEntryForm(kind, { vehicleId = null, onSaved = nul
     if (!ts.ok) return false;
     if (!validateDateTimeFields()) return false; // datum i vreme računa (24h)
 
+    // Zaduženje se proverava iznova pri snimanju (moglo je da se promeni dok je forma bila otvorena)
+    let ctx = null;
+    try { ctx = await findOpenContext(S.companyId, vd.vehicle.id); }
+    catch (e) { console.warn("Provera zaduženja nije uspela:", e.message); }
+    const ctxA = ctx?.assignment || null;
+
     const base = {
-      assignmentId: null,
-      tripId:       null,
+      assignmentId: ctxA?.id || null,
+      tripId:       ctx?.trip?.id || null,
       vehicleId:    vd.vehicle.id,
       vehiclePlate: vd.vehicle.plate || vd.vehicle.licensePlate || null,
-      driverId:     vd.driver?.id || null,
+      driverId:     ctxA ? (ctxA.driverId || vd.driver?.id || null) : (vd.driver?.id || null),
       driverUid:    null,   // vozač ne može da menja/briše unos koji je uneo admin
-      driverName:   driverDisplayName(vd.driver),
+      driverName:   ctxA ? (ctxA.driverName || driverDisplayName(vd.driver)) : driverDisplayName(vd.driver),
       currentKm:    optionalKm("ae-km"),
       notes:        document.getElementById("ae-notes")?.value.trim() || null,
       enteredByAdmin: true,

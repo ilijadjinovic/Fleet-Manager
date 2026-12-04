@@ -1029,5 +1029,8 @@
   "fuel_type_required": "Select the fuel type.",
   "fuel_mismatch_scan_confirm": "WARNING: the fuel type on the receipt ({{receipt}}) does not match vehicle {{plate}} ({{vehicle}}).\n\nYou may have scanned the wrong receipt or selected the wrong vehicle.\n\nOK — continue with this receipt\nCancel — discard the scanned receipt",
   "fuel_mismatch_save_confirm": "WARNING: the selected fuel type ({{fuel}}) does not match vehicle {{plate}} ({{vehicle}}).\n\nOK — save anyway\nCancel — go back to the form",
-  "fuel_mismatch_scan_discarded": "The scanned receipt was discarded. Scan the correct receipt or enter the data manually."
+  "fuel_mismatch_scan_discarded": "The scanned receipt was discarded. Scan the correct receipt or enter the data manually.",
+  "admin_entry_auto_assigned": "Automatically assigned to the driver with the active assignment: {{driver}}. The cost is attached to their open trip.",
+  "service_linked_driver": "Assignment at the time of service",
+  "report_pdf_f_linked_driver": "Assignment"
 }

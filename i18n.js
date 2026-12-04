@@ -13,7 +13,10 @@ let translations = {};
 export async function loadLanguage(lang) {
   if (!SUPPORTED_LANGS.includes(lang)) lang = DEFAULT_LANG;
   try {
-    const res = await fetch(`./locales/${lang}.json`);
+    // no-cache: uvek proveri na serveru da li je fajl prevoda promenjen (mobilni
+    // pregledač inače zna da servira stari prevod iz HTTP keša uz novu verziju koda)
+    const res = await fetch(`./locales/${lang}.json`, { cache: "no-cache" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     translations = await res.json();
     currentLang = lang;
     localStorage.setItem("fm_lang", lang);

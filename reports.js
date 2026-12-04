@@ -684,8 +684,9 @@ function drawTableHeader(pdf, cols, y) {
   pdf.setFontSize(8);
   pdf.setTextColor(255);
   let x = M + 2;
-  cols.forEach(([label, width]) => {
-    pdf.text(label, x, y);
+  cols.forEach(([label, width, align]) => {
+    if (align === "r") pdf.text(label, M + PW - 2, y, { align: "right" });  // kolona iznosa: uvek na kraju
+    else pdf.text(label, x, y);
     x += width;
   });
   return y + 6;
@@ -701,9 +702,33 @@ function drawTableRow(pdf, cols, values, y, shade = false) {
   pdf.setFontSize(8);
   pdf.setTextColor(40);
   let x = M + 2;
-  cols.forEach(([, width], i) => {
+  cols.forEach(([, width, align], i) => {
     const val = String(values[i] ?? "—").replace(/\s*[\r\n]+\s*/g, " ");
-    pdf.text(val.substring(0, 30), x, y); // max 30 chars
+    if (align === "r") pdf.text(val, M + PW - 2, y, { align: "right" });
+    else pdf.text(val.substring(0, 30), x, y); // max 30 chars
+    x += width;
+  });
+  return y + 6;
+}
+
+// Naslovna linija pojedinačnog unosa (gorivo / trošak / servis): istaknuta —
+// svetlo plava traka, tamna crta sa leve strane, podebljan tekst. Iznos je
+// poslednja kolona, desno poravnat u istoj liniji kao iznosi stavki računa.
+function drawEntryRow(pdf, cols, values, y) {
+  y = checkPageBreak(pdf, y, 22);   // naslov ne ostaje sam na dnu strane
+  y += 1.5;                          // razmak od prethodnog unosa
+  pdf.setFillColor(228, 235, 250);
+  pdf.rect(M, y - 4.2, PW, 6.6, "F");
+  pdf.setFillColor(26, 39, 68);
+  pdf.rect(M, y - 4.2, 1.4, 6.6, "F");
+  pdf.setFont(REPORT_FONT, "bold");
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(26, 39, 68);
+  let x = M + 3.5;
+  cols.forEach(([, width, align], i) => {
+    const val = String(values[i] ?? "—").replace(/\s*[\r\n]+\s*/g, " ");
+    if (align === "r") pdf.text(val, M + PW - 2, y, { align: "right" });
+    else pdf.text(val.substring(0, 30), x, y);
     x += width;
   });
   return y + 6;
@@ -1023,19 +1048,19 @@ function drawServicesSection(pdf, services, y) {
     [t("report_pdf_col_kind"),      50],
     [t("report_pdf_col_date"),      28],
     [t("report_pdf_col_km"),        25],
-    [t("report_pdf_col_cost"),      28],
     [t("report_pdf_col_workshop"),  55],
+    [t("report_pdf_col_cost"),      22, "r"],
   ];
 
   y = drawTableHeader(pdf, cols, y);
-  services.forEach((s, i) => {
-    y = drawTableRow(pdf, cols, [
+  services.forEach((s) => {
+    y = drawEntryRow(pdf, cols, [
       serviceTypeLabel(s.serviceType || ""),
       formatDateSr(s.serviceDate),
       s.km ? s.km.toLocaleString() : "—",
-      serviceCostCell(s),
       s.workshop || "—",
-    ], y, i % 2 === 0);
+      serviceCostCell(s),
+    ], y);
 
     y = drawEntryDetails(pdf, "service", s, y);
   });
@@ -1061,24 +1086,24 @@ function drawFuelingsSection(pdf, fuelings, y) {
   const cols = [
     [t("report_pdf_col_date"),        25],
     [t("report_pdf_col_fuel"),        29],
-    [t("report_pdf_col_amount"),      20],
-    [t("report_pdf_col_price"),       26],
-    [t("report_pdf_col_price_per_l"), 25],
+    [t("report_pdf_col_amount"),      22],
+    [t("report_pdf_col_price_per_l"), 27],
     [t("report_pdf_col_km"),          20],
     [t("report_pdf_col_station"),     35],
+    [t("report_pdf_col_price"),       22, "r"],
   ];
 
   y = drawTableHeader(pdf, cols, y);
-  fuelings.forEach((f, i) => {
-    y = drawTableRow(pdf, cols, [
+  fuelings.forEach((f) => {
+    y = drawEntryRow(pdf, cols, [
       formatDateSr(f.createdAt),
       f.fuelType ? t("fuel_" + f.fuelType) : "—",
       f.fuelAmount ? f.fuelAmount.toFixed(2) + " L" : "—",
-      f.fuelCost ? f.fuelCost.toLocaleString() + " RSD" : "—",
       f.pricePerL ? f.pricePerL.toFixed(2) + " RSD" : "—",
       f.currentKm ? f.currentKm.toLocaleString() : "—",
       f.fuelStation || "—",
-    ], y, i % 2 === 0);
+      f.fuelCost ? f.fuelCost.toLocaleString() + " RSD" : "—",
+    ], y);
     y = drawEntryDetails(pdf, "fuel", f, y);
   });
 
@@ -1157,6 +1182,7 @@ function entryModel(kind, e) {
       sellerLabel: t("report_pdf_f_seller_service"), seller: e.workshop,
       addressLabel: t("report_pdf_f_address"), address: e.workshopAddress,
       pib: e.receiptPib, object: null, location: null,
+      linked: e.linkedDriverName || null,   // čije je zaduženje bilo kad je servis urađen
       amount: e.cost,
       texts: [
         { label: t("det_service_works"), text: serviceDetailText(e) },
@@ -1280,6 +1306,7 @@ function drawEntryDetails(pdf, kind, e, y) {
       { label: t("report_pdf_f_object"),         value: m.object },
       { label: t("report_pdf_location_label"), value: m.location },
       { label: t("report_pdf_f_receipt_no"), value: m.receiptNo },
+      { label: t("report_pdf_f_linked_driver"), value: m.linked },
       { label: t("report_pdf_f_receipt_time"),
         value: m.receiptTime
           ? (isNaN(new Date(m.receiptTime)) ? m.receiptTime : formatDateTimeDMY(new Date(m.receiptTime)))
@@ -1293,6 +1320,7 @@ function drawEntryDetails(pdf, kind, e, y) {
       { label: m.addressLabel,             value: m.address },
       { label: t("report_pdf_location_label"), value: m.location },
       { label: t("report_pdf_f_receipt_no"), value: m.receiptNo },
+      { label: t("report_pdf_f_linked_driver"), value: m.linked },
     ], y);
   }
 
@@ -1320,21 +1348,21 @@ function drawCostsSection(pdf, costs, y) {
   const cols = [
     [t("report_pdf_col_date"),           25],
     [t("report_pdf_col_kind"),           35],
-    [t("report_pdf_col_price"),          32],
     [t("report_pdf_col_km"),             25],
     [t("report_pdf_col_driver"),         60],
+    [t("report_pdf_col_price"),          35, "r"],
   ];
 
   y = drawTableHeader(pdf, cols, y);
-  costs.forEach((c, i) => {
+  costs.forEach((c) => {
     const typeLabels = Object.fromEntries(COST_TYPES.map(k => [k, t(COST_META[k].label)]));
-    y = drawTableRow(pdf, cols, [
+    y = drawEntryRow(pdf, cols, [
       formatDateSr(c.createdAt),
       typeLabels[c.type] || c.type,
-      c.amount ? c.amount.toLocaleString() + " RSD" : "—",
       c.currentKm ? c.currentKm.toLocaleString() : "—",
       c.driverName || "—",
-    ], y, i % 2 === 0);
+      c.amount ? c.amount.toLocaleString() + " RSD" : "—",
+    ], y);
     y = drawEntryDetails(pdf, "cost", c, y);
   });
 

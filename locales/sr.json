@@ -1029,5 +1029,8 @@
   "fuel_type_required": "Izaberite vrstu goriva.",
   "fuel_mismatch_scan_confirm": "UPOZORENJE: vrsta goriva na računu ({{receipt}}) ne slaže se sa vozilom {{plate}} ({{vehicle}}).\n\nMožda ste skenirali pogrešan račun ili izabrali pogrešno vozilo.\n\nOK — nastavi unos sa ovim računom\nOtkaži — odbaci skenirani račun",
   "fuel_mismatch_save_confirm": "UPOZORENJE: izabrana vrsta goriva ({{fuel}}) ne slaže se sa vozilom {{plate}} ({{vehicle}}).\n\nOK — snimi unos ipak\nOtkaži — vrati se na formu",
-  "fuel_mismatch_scan_discarded": "Skenirani račun je odbačen. Skenirajte ispravan račun ili unesite podatke ručno."
+  "fuel_mismatch_scan_discarded": "Skenirani račun je odbačen. Skenirajte ispravan račun ili unesite podatke ručno.",
+  "admin_entry_auto_assigned": "Automatski pripisano vozaču sa aktivnim zaduženjem: {{driver}}. Trošak se kači na njegovu otvorenu vožnju.",
+  "service_linked_driver": "Zaduženje u vreme servisa",
+  "report_pdf_f_linked_driver": "Zaduženje"
 }

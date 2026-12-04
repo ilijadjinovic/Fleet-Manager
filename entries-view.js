@@ -330,7 +330,7 @@ export function expenseRow(e, { showDriver = false, showPlate = false } = {}) {
   let main, sub = [];
   if (e.type === FUEL_TYPE) {
     const l = Number(e.fuelAmount) || 0;
-    main = `<strong>${fmtNum(l, 2)} L</strong> · <strong>${fmtRsd(e.fuelCost)}</strong>`;
+    main = `<strong>${fmtNum(l, 2)} L</strong>`;
     if (e.fuelType) sub.push(esc(t("fuel_" + e.fuelType)));
     if (e.pricePerL) sub.push(`${fmtNum(e.pricePerL, 2)} RSD/L`);
     if (e.fuelStation) {
@@ -338,7 +338,7 @@ export function expenseRow(e, { showDriver = false, showPlate = false } = {}) {
         ? ` <span class="badge badge--service badge--inline">${t("trip_fuel_off_contract_badge")}</span>` : ""}`);
     }
   } else {
-    main = `<strong>${fmtRsd(e.amount)}</strong>`;
+    main = "";
     if (e.merchant) sub.push(`🏪 ${esc(e.merchant)}`);
     if (e.location) sub.push(`📍 ${esc(e.location)}`);
   }
@@ -361,7 +361,10 @@ export function expenseRow(e, { showDriver = false, showPlate = false } = {}) {
         ${who.length ? `<div class="ledger-row__sub">${who.join(" · ")}</div>` : ""}
         ${e.notes ? `<div class="ledger-row__notes">${esc(e.notes)}</div>` : ""}
       </div>
-      <div class="ledger-row__date">${formatDateDMY(e.createdAt)}</div>
+      <div class="ledger-row__side">
+        <div class="ledger-row__amount">${fmtRsd(e.type === FUEL_TYPE ? e.fuelCost : e.amount)}</div>
+        <div class="ledger-row__date">${formatDateDMY(e.createdAt)}</div>
+      </div>
     </div>
   `;
 }

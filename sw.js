@@ -1,5 +1,5 @@
 // sw.js — Fleet Manager Service Worker
-const CACHE_VERSION = "fleet-v18";
+const CACHE_VERSION = "fleet-v19";
 
 self.addEventListener("install", (e) => {
   self.skipWaiting();
@@ -19,7 +19,8 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET") return;
   e.respondWith(
-    fetch(e.request)
+    // no-cache: pregledač mora da proveri server (inače može da vrati stari fajl iz HTTP keša)
+    fetch(e.request, { cache: "no-cache" })
       .then((res) => {
         if (res.ok) {
           const clone = res.clone();

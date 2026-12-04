@@ -293,6 +293,7 @@ export function serviceDetailHTML(s) {
       [t("det_service_cost"),      s.cost != null && s.cost !== "" ? fmtRsd(s.cost) : null],
       [t("service_end_date"),      d(s.endDate)],
       [t("service_end_km"),        km(s.endKm)],
+      [t("service_linked_driver"), s.linkedDriverName],
     ])),
     section(t("service_workshop"), rows([
       [t("service_workshop"),         s.workshop],
