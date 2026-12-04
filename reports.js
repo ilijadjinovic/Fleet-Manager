@@ -17,7 +17,7 @@ import {
   toDMY, datePlaceholder, attachDateMask, collectDates, setDateError
 } from "./date-input.js";
 import { DEJAVU_SANS_REGULAR_B64, DEJAVU_SANS_BOLD_B64 } from "./fonts-dejavu.js";
-import { COST_TYPES, COST_META } from "./entries-view.js";
+import { COST_TYPES, COST_META, monthLabel } from "./entries-view.js";
 import { serviceTypeLabel, serviceDetailText, serviceWorkText } from "./service-types.js";
 
 // ── FONT ZA SRPSKA SLOVA (š đ č ć ž) ───────────────────────────
@@ -144,6 +144,36 @@ export async function renderReports(container) {
       </button>
     </div>
 
+    <!-- PREGLED PO VRSTI UNOSA -->
+    <div class="report-card">
+      <div class="report-card__title">🗂️ ${t("ov_title")}</div>
+      <p class="form-hint">${t("ov_hint")}</p>
+      <div class="form-group">
+        <label class="form-label">${t("ov_select_kinds")}</label>
+        <div class="multi-select" id="ov-select">
+          <label class="multi-select__all">
+            <input type="checkbox" id="chk-ov-all" checked />
+            ${t("report_all")}
+          </label>
+          <div class="multi-select__list">
+            ${["services", "fuel", "incidents", "costs"].map(k => `
+              <label class="multi-select__item">
+                <input type="checkbox" class="chk-ov-kind" value="${k}" checked />
+                <span>${t("ov_kind_" + k)}</span>
+              </label>
+            `).join("")}
+          </div>
+        </div>
+      </div>
+      <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-bottom:12px">
+        <input type="checkbox" id="chk-ov-details" checked />
+        ${t("ov_with_details")}
+      </label>
+      <button class="btn btn--primary" id="btn-ov-pdf">📄 ${t("report_download_pdf")} — ${t("ov_title")}</button>
+      <button class="btn btn--secondary" id="btn-ov-xlsx" style="margin-top:8px">📗 ${t("ov_download_xlsx")}</button>
+      <button class="btn btn--secondary" id="btn-ov-csv" style="margin-top:8px">📊 ${t("report_download_csv")}</button>
+    </div>
+
     <!-- IZVEŠTAJ PO VOZAČU -->
     <div class="report-card">
       <div class="report-card__title">👤 ${t("report_driver")}</div>
@@ -180,11 +210,15 @@ export async function renderReports(container) {
   // znači vozila koja su ISTOVREMENO aktivna I neregistrovana.
   bindVehicleFilters(vehicles);
   bindSelectAll("chk-drivers-all",  "chk-driver");
+  bindSelectAll("chk-ov-all",       "chk-ov-kind");
 
   document.getElementById("btn-report-vehicles")?.addEventListener("click", () => generateVehicleReport(vehicles));
   document.getElementById("btn-report-vehicles-table")?.addEventListener("click", () => generateVehiclesTableReport(vehicles));
   document.getElementById("btn-report-vehicles-csv")?.addEventListener("click",   () => exportVehiclesCSV(vehicles));
   document.getElementById("btn-report-drivers")?.addEventListener("click",  () => generateDriverReport(drivers));
+  document.getElementById("btn-ov-pdf")?.addEventListener("click",  () => generateOverviewPDF(vehicles));
+  document.getElementById("btn-ov-xlsx")?.addEventListener("click", () => exportOverviewXLSX(vehicles));
+  document.getElementById("btn-ov-csv")?.addEventListener("click",  () => exportOverviewCSV(vehicles));
 
   attachDateMask("rep-from");
   attachDateMask("rep-to");
@@ -692,6 +726,14 @@ function drawTableHeader(pdf, cols, y) {
   return y + 6;
 }
 
+// Skraćuje tekst da stane u kolonu (DejaVu je širok font — fiksnih 30 znakova prelazi u susednu kolonu)
+function fitText(pdf, text, maxW) {
+  if (pdf.getTextWidth(text) <= maxW) return text;
+  let s = text;
+  while (s.length > 1 && pdf.getTextWidth(s + "…") > maxW) s = s.slice(0, -1);
+  return s + "…";
+}
+
 function drawTableRow(pdf, cols, values, y, shade = false) {
   y = checkPageBreak(pdf, y, 7);
   if (shade) {
@@ -705,7 +747,7 @@ function drawTableRow(pdf, cols, values, y, shade = false) {
   cols.forEach(([, width, align], i) => {
     const val = String(values[i] ?? "—").replace(/\s*[\r\n]+\s*/g, " ");
     if (align === "r") pdf.text(val, M + PW - 2, y, { align: "right" });
-    else pdf.text(val.substring(0, 30), x, y); // max 30 chars
+    else pdf.text(fitText(pdf, val, width - 2), x, y);
     x += width;
   });
   return y + 6;
@@ -728,7 +770,7 @@ function drawEntryRow(pdf, cols, values, y) {
   cols.forEach(([, width, align], i) => {
     const val = String(values[i] ?? "—").replace(/\s*[\r\n]+\s*/g, " ");
     if (align === "r") pdf.text(val, M + PW - 2, y, { align: "right" });
-    else pdf.text(val.substring(0, 30), x, y);
+    else pdf.text(fitText(pdf, val, width - 2), x, y);
     x += width;
   });
   return y + 6;
@@ -1554,6 +1596,424 @@ function toMillis(val) {
   if (val.toMillis) return val.toMillis();
   const d = new Date(val);
   return isNaN(d) ? 0 : d.getTime();
+}
+
+// ============================================================
+//  PREGLED PO VRSTI UNOSA
+//  Svi izabrani automobili, jedna vrsta unosa po odeljku (servisi, gorivo,
+//  prijave, ostali troškovi). Noviji podaci su na vrhu — meseci i unosi unutar
+//  meseca idu od najnovijeg ka najstarijem, uz međuzbir za svaki mesec.
+//  Isti model podataka za PDF, Excel (.xlsx) i CSV.
+//  Prazno polje "Od" = od prvog unosa izabrane vrste (ne od danas unazad).
+// ============================================================
+
+const OV_KINDS = ["services", "fuel", "incidents", "costs"];
+const OV_SLUG  = { services: "servisi", fuel: "gorivo", incidents: "prijave", costs: "troskovi" };
+
+const ovPlate = (d) => d._v?.plate || d._v?.licensePlate || d.vehiclePlate || "—";
+const ovCar   = (d) => `${d._v?.brand || ""} ${d._v?.model || ""}`.trim();
+const ovNum   = (x) => (x === null || x === undefined || x === "" || !Number.isFinite(Number(x))) ? "" : Number(x);
+const ovKm    = (x) => x ? Number(x).toLocaleString() : "—";
+const ovTime  = (d) => {
+  if (d.serviceTime) return d.serviceTime;
+  const ms = toMillis(d.createdAt);
+  return ms ? new Date(ms).toTimeString().slice(0, 5) : "";
+};
+
+// Kolone: w = širina u PDF-u (mm); bez w je samo za Excel/CSV. Kolona sa
+// right:true je iznos — uvek poslednja i desno poravnata u PDF-u.
+const OV = {
+  services: {
+    coll: "services", dateField: "serviceDate", detail: "service",
+    date: (d) => d.serviceDate,
+    amountOf: (d) => isServiceDone(d) ? (Number(d.cost) || 0) : 0,
+    cols: [
+      { label: () => t("report_pdf_col_date"),     w: 26, get: (d) => formatDateSr(d.serviceDate) },
+      { label: () => t("ov_col_time"),             get: (d) => ovTime(d) },
+      { label: () => t("ov_col_vehicle"),          w: 26, get: (d) => ovPlate(d) },
+      { label: () => t("ov_col_car"),              get: (d) => ovCar(d) },
+      { label: () => t("report_pdf_col_kind"),     w: 36, get: (d) => serviceTypeLabel(d.serviceType || "") },
+      { label: () => t("report_pdf_col_km"),       w: 18, get: (d) => ovKm(d.km), raw: (d) => ovNum(d.km) },
+      { label: () => t("report_pdf_col_workshop"), w: 34, get: (d) => d.workshop || "—" },
+      { label: () => t("report_pdf_col_driver"),   get: (d) => d.linkedDriverName || "" },
+      { label: () => t("ov_col_status"),           w: 20, get: (d) => t("service_status_" + effectiveServiceStatus(d)) },
+      { label: () => t("report_pdf_col_cost"),     w: 20, right: true, amount: true,
+        get: (d) => isServiceDone(d) && d.cost ? Number(d.cost).toLocaleString() : "—",
+        raw: (d) => isServiceDone(d) ? ovNum(d.cost) : "" },
+    ],
+  },
+  fuel: {
+    coll: "tripEntries", dateField: "createdAt", detail: "fuel",
+    date: (d) => d.createdAt,
+    amountOf: (d) => Number(d.fuelCost) || 0,
+    cols: [
+      { label: () => t("report_pdf_col_date"),         w: 26, get: (d) => formatDateSr(d.createdAt) },
+      { label: () => t("ov_col_time"),                 get: (d) => ovTime(d) },
+      { label: () => t("ov_col_vehicle"),              w: 26, get: (d) => ovPlate(d) },
+      { label: () => t("ov_col_car"),                  get: (d) => ovCar(d) },
+      { label: () => t("report_pdf_col_fuel"),         w: 24, get: (d) => d.fuelType ? t("fuel_" + d.fuelType) : "—" },
+      { label: () => t("ov_col_liters"),               w: 20, liters: true,
+        get: (d) => d.fuelAmount ? Number(d.fuelAmount).toFixed(2) + " L" : "—", raw: (d) => ovNum(d.fuelAmount) },
+      { label: () => t("report_pdf_col_price_per_l"),  w: 24,
+        get: (d) => d.pricePerL ? Number(d.pricePerL).toFixed(2) : "—", raw: (d) => ovNum(d.pricePerL) },
+      { label: () => t("report_pdf_col_station"),      w: 40, get: (d) => d.fuelStation || "—" },
+      { label: () => t("report_pdf_col_km"),           get: (d) => ovKm(d.currentKm), raw: (d) => ovNum(d.currentKm) },
+      { label: () => t("report_pdf_col_driver"),       get: (d) => d.driverName || "" },
+      { label: () => t("trip_fuel_receipt"),           get: (d) => d.receiptNo || "" },
+      { label: () => t("report_pdf_col_price"),        w: 20, right: true, amount: true,
+        get: (d) => d.fuelCost ? Number(d.fuelCost).toLocaleString() : "—", raw: (d) => ovNum(d.fuelCost) },
+    ],
+  },
+  incidents: {
+    coll: "incidents", dateField: "createdAt", detail: "incident",
+    date: (d) => d.createdAt,
+    amountOf: null,
+    cols: [
+      { label: () => t("report_pdf_col_date"),   w: 26, get: (d) => formatDateSr(d.createdAt) },
+      { label: () => t("ov_col_time"),           get: (d) => ovTime(d) },
+      { label: () => t("ov_col_vehicle"),        w: 26, get: (d) => ovPlate(d) },
+      { label: () => t("ov_col_car"),            get: (d) => ovCar(d) },
+      { label: () => t("report_pdf_col_kind"),   w: 34, get: (d) => ({
+          fault: t("incident_fault"), damage: t("incident_damage"),
+          accident: t("incident_accident"), other: t("incident_other") }[d.type] || d.type || "—") },
+      { label: () => t("ov_col_status"),         w: 24, get: (d) => ({
+          open: t("incident_status_open"), in_progress: t("incident_status_in_progress"),
+          closed: t("incident_status_closed") }[d.status] || d.status || "—") },
+      { label: () => t("report_pdf_col_driver"), w: 40, get: (d) => d.driverName || "—" },
+      { label: () => t("report_pdf_col_km"),     w: 20, get: (d) => ovKm(d.currentKm), raw: (d) => ovNum(d.currentKm) },
+      { label: () => t("incident_description"),  get: (d) => String(d.description || "").replace(/\s*[\r\n]+\s*/g, " ") },
+      { label: () => t("report_pdf_location_label"), get: (d) => d.location || "" },
+      { label: () => t("incident_resolution_label"), get: (d) => String(d.resolution || "").replace(/\s*[\r\n]+\s*/g, " ") },
+    ],
+  },
+  costs: {
+    coll: "tripEntries", dateField: "createdAt", detail: "cost",
+    date: (d) => d.createdAt,
+    amountOf: (d) => Number(d.amount) || 0,
+    cols: [
+      { label: () => t("report_pdf_col_date"),   w: 26, get: (d) => formatDateSr(d.createdAt) },
+      { label: () => t("ov_col_time"),           get: (d) => ovTime(d) },
+      { label: () => t("ov_col_vehicle"),        w: 26, get: (d) => ovPlate(d) },
+      { label: () => t("ov_col_car"),            get: (d) => ovCar(d) },
+      { label: () => t("report_pdf_col_kind"),   w: 40, get: (d) => COST_META[d.type] ? t(COST_META[d.type].label) : (d.type || "—") },
+      { label: () => t("report_pdf_col_km"),     w: 22, get: (d) => ovKm(d.currentKm), raw: (d) => ovNum(d.currentKm) },
+      { label: () => t("report_pdf_col_driver"), w: 46, get: (d) => d.driverName || "—" },
+      { label: () => t("ov_col_merchant"),       get: (d) => d.merchant || "" },
+      { label: () => t("report_pdf_location_label"), get: (d) => d.location || "" },
+      { label: () => t("report_pdf_col_price"),  w: 20, right: true, amount: true,
+        get: (d) => d.amount ? Number(d.amount).toLocaleString() : "—", raw: (d) => ovNum(d.amount) },
+    ],
+  },
+};
+
+// ── PODACI ────────────────────────────────────────────────────
+async function loadOverviewData(vehicles, kinds, from, to) {
+  const out = { services: [], fuel: [], incidents: [], costs: [] };
+  const needEntries = kinds.includes("fuel") || kinds.includes("costs");
+
+  await Promise.all(vehicles.map(async (v) => {
+    const w = [where("vehicleId", "==", v.id)];
+    const [srv, ent, inc] = await Promise.all([
+      kinds.includes("services")  ? getDocsInPeriod("services",   "serviceDate", from, to, w) : [],
+      needEntries                 ? getDocsInPeriod("tripEntries", "createdAt",   from, to, w) : [],
+      kinds.includes("incidents") ? getDocsInPeriod("incidents",   "createdAt",   from, to, w) : [],
+    ]);
+    const tag = (arr) => arr.map(d => ({ ...d, _v: v }));
+    out.services.push(...tag(srv));
+    out.fuel.push(...tag(ent.filter(e => e.type === "fuel")));
+    out.costs.push(...tag(ent.filter(e => COST_TYPES.includes(e.type))));
+    out.incidents.push(...tag(inc));
+  }));
+
+  // Najnoviji prvo
+  OV_KINDS.forEach(k => out[k].sort((a, b) => toMillis(OV[k].date(b)) - toMillis(OV[k].date(a))));
+  return out;
+}
+
+// Datum prvog unosa izabranih vrsta (kad "Od" nije upisano)
+function ovFirstDate(data, kinds) {
+  let min = 0;
+  kinds.forEach(k => data[k].forEach(d => {
+    const ms = toMillis(OV[k].date(d));
+    if (ms > 0 && (!min || ms < min)) min = ms;
+  }));
+  return min ? new Date(min) : null;
+}
+
+// Grupisanje po mesecu; ulaz je već sortiran najnoviji → najstariji
+function ovGroupByMonth(kind, docs) {
+  const groups = [];
+  docs.forEach(d => {
+    const dt  = new Date(toMillis(OV[kind].date(d)));
+    const key = dt.getFullYear() * 100 + dt.getMonth();
+    let g = groups[groups.length - 1];
+    if (!g || g.key !== key) { g = { key, label: monthLabel(dt), docs: [] }; groups.push(g); }
+    g.docs.push(d);
+  });
+  return groups;
+}
+
+function ovSum(kind, docs) {
+  const def = OV[kind];
+  let amount = 0, liters = 0;
+  docs.forEach(d => {
+    amount += def.amountOf ? def.amountOf(d) : 0;
+    if (kind === "fuel") liters += Number(d.fuelAmount) || 0;
+  });
+  return { count: docs.length, amount, liters };
+}
+
+function ovSumText(kind, docs) {
+  const s = ovSum(kind, docs);
+  const parts = [`${s.count} ${t("ov_entries")}`];
+  if (kind === "fuel") parts.push(`${s.liters.toLocaleString(undefined, { maximumFractionDigits: 2 })} L`);
+  if (OV[kind].amountOf) parts.push(`${s.amount.toLocaleString()} RSD`);
+  return parts.join("  ·  ");
+}
+
+// ── TABELA (Excel + CSV) ──────────────────────────────────────
+function ovBuildAoa(kind, docs) {
+  const def  = OV[kind];
+  const cols = def.cols;
+  const amountIdx = cols.findIndex(c => c.amount);
+  const litersIdx = cols.findIndex(c => c.liters);
+  const rows = [cols.map(c => c.label())];
+
+  const sumRow = (label, list) => {
+    const s = ovSum(kind, list);
+    const r = Array(cols.length).fill("");
+    r[0] = `${label} (${s.count})`;
+    if (litersIdx >= 0) r[litersIdx] = Math.round(s.liters * 100) / 100;
+    if (amountIdx >= 0) r[amountIdx] = s.amount;
+    return r;
+  };
+
+  ovGroupByMonth(kind, docs).forEach(g => {
+    const head = Array(cols.length).fill("");
+    head[0] = g.label;
+    rows.push(head);
+    g.docs.forEach(d => rows.push(cols.map(c => c.raw ? c.raw(d) : c.get(d))));
+    rows.push(sumRow(`${t("ov_subtotal")} — ${g.label}`, g.docs));
+    rows.push(Array(cols.length).fill(""));
+  });
+  rows.push(sumRow(t("ov_total"), docs));
+  return rows;
+}
+
+// ── PDF ───────────────────────────────────────────────────────
+function ovDrawMonthBand(pdf, label, y) {
+  y = checkPageBreak(pdf, y, 34);
+  y += 3;
+  pdf.setFont(REPORT_FONT, "bold");
+  pdf.setFontSize(10);
+  pdf.setTextColor(41, 96, 204);
+  pdf.text(label, M + 2, y);
+  pdf.setDrawColor(61, 126, 255);
+  pdf.setLineWidth(0.4);
+  pdf.line(M, y + 1.8, M + PW, y + 1.8);
+  return y + 6;
+}
+
+function ovDrawSumLine(pdf, text, y, strong = false) {
+  y = checkPageBreak(pdf, y, 10);
+  pdf.setFont(REPORT_FONT, "bold");
+  pdf.setFontSize(strong ? 9.5 : 8.5);
+  pdf.setTextColor(26, 39, 68);
+  pdf.text(text, M + PW - 2, y + 1, { align: "right" });
+  return y + (strong ? 9 : 7);
+}
+
+function ovIncidentDetail(pdf, inc, y) {
+  pdf.setFont(REPORT_FONT, "normal");
+  pdf.setFontSize(8);
+  pdf.setTextColor(60);
+  const desc = String(inc.description || "").replace(/\s*[\r\n]+\s*/g, " ");
+  if (desc) {
+    pdf.splitTextToSize(desc, PW - 7).slice(0, 3).forEach(line => {
+      y = checkPageBreak(pdf, y, 6);
+      pdf.text(line, M + 3.5, y);
+      y += 4.5;
+    });
+  }
+  if (inc.location) {
+    y = checkPageBreak(pdf, y, 6);
+    pdf.setTextColor(100);
+    pdf.text(`${t("report_pdf_location_label")}: ${inc.location}`, M + 3.5, y);
+    y += 4.5;
+  }
+  if (inc.resolution) {
+    pdf.setTextColor(22, 140, 70);
+    const res = `${t("incident_resolution_label")}: ${String(inc.resolution).replace(/\s*[\r\n]+\s*/g, " ")}`;
+    pdf.splitTextToSize(res, PW - 7).slice(0, 3).forEach(line => {
+      y = checkPageBreak(pdf, y, 6);
+      pdf.text(line, M + 3.5, y);
+      y += 4.5;
+    });
+  }
+  return y + 1;
+}
+
+function ovDrawKind(pdf, kind, docs, y, withDetails) {
+  const def = OV[kind];
+  y = drawSectionTitle(pdf, `${t("ov_kind_" + kind)} (${docs.length})`, y, 30);
+  if (docs.length === 0) return drawEmptyRow(pdf, y);
+
+  const pdfCols = def.cols.filter(c => c.w);
+  const cols    = pdfCols.map(c => [c.label(), c.w, c.right ? "r" : undefined]);
+  y = drawTableHeader(pdf, cols, y);
+
+  ovGroupByMonth(kind, docs).forEach(g => {
+    y = ovDrawMonthBand(pdf, g.label, y);
+    g.docs.forEach(d => {
+      y = drawEntryRow(pdf, cols, pdfCols.map(c => c.get(d)), y);
+      if (withDetails) {
+        y = def.detail === "incident" ? ovIncidentDetail(pdf, d, y) : drawEntryDetails(pdf, def.detail, d, y);
+      }
+    });
+    y = ovDrawSumLine(pdf, `${t("ov_subtotal")} — ${g.label}:  ${ovSumText(kind, g.docs)}`, y);
+  });
+
+  y = ovDrawSumLine(pdf, `${t("ov_total")}:  ${ovSumText(kind, docs)}`, y + 1, true);
+  return y + 4;
+}
+
+// ── PRIPREMA / IZVOZ ──────────────────────────────────────────
+async function ovPrepare(allVehicles) {
+  const kinds = OV_KINDS.filter(k => document.querySelector(`.chk-ov-kind[value="${k}"]`)?.checked);
+  if (kinds.length === 0) { showToast(t("ov_select_kind_required"), "warning"); return null; }
+
+  const ids = [...document.querySelectorAll(".chk-vehicle:checked")].map(c => c.value);
+  if (ids.length === 0) { showToast(t("report_select_vehicle_required"), "warning"); return null; }
+
+  const period = readReportPeriod();
+  if (!period) return null;
+
+  setStatus(t("loading"));
+  const vehicles = allVehicles.filter(v => ids.includes(v.id));
+  const data = await loadOverviewData(vehicles, kinds, period.from, period.to);
+
+  if (kinds.every(k => data[k].length === 0)) {
+    setStatus("");
+    showToast(t("report_pdf_no_data"), "warning");
+    return null;
+  }
+  return {
+    kinds, data, vehicles,
+    to: period.to,
+    periodFrom: period.from || ovFirstDate(data, kinds),
+    withDetails: document.getElementById("chk-ov-details")?.checked !== false,
+  };
+}
+
+function ovFileBase(ctx) {
+  const slug = ctx.kinds.length === OV_KINDS.length ? "pregled" : ctx.kinds.map(k => OV_SLUG[k]).join("-");
+  const from = ctx.periodFrom ? formatDateFile(ctx.periodFrom) : "ceo-period";
+  return `fleet-${slug}-${from}-${formatDateFile(ctx.to)}`;
+}
+
+async function generateOverviewPDF(allVehicles) {
+  try {
+    const ctx = await ovPrepare(allVehicles);
+    if (!ctx) return;
+
+    const JsPDF   = await getJsPDF();
+    const company = await loadCompany();
+    const pdf = new JsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+    registerReportFont(pdf);
+
+    let y = drawHeader(pdf, company, ctx.periodFrom, ctx.to);
+
+    // Naslov: šta izveštaj sadrži i za koliko vozila
+    pdf.setFillColor(26, 39, 68);
+    pdf.rect(M, y - 5, PW, 11, "F");
+    pdf.setFont(REPORT_FONT, "bold");
+    pdf.setFontSize(12);
+    pdf.setTextColor(255);
+    pdf.text(`${t("ov_title_pdf")}: ${ctx.kinds.map(k => t("ov_kind_short_" + k)).join(", ")}`, M + 3, y + 2);
+    pdf.setFontSize(8.5);
+    pdf.text(`${ctx.vehicles.length} ${t("ov_vehicles")}`, M + PW - 3, y + 2, { align: "right" });
+    y += 14;
+
+    ctx.kinds.forEach(k => { y = ovDrawKind(pdf, k, ctx.data[k], y, ctx.withDetails); });
+
+    drawPageNumber(pdf);
+    pdf.save(`${ovFileBase(ctx)}.pdf`);
+    showToast(t("report_pdf_downloaded"), "success");
+  } catch (e) {
+    console.error("Overview report error:", e);
+    showToast(`${t("error")}: ${e.message}`, "error");
+  } finally {
+    setStatus("");
+  }
+}
+
+async function getXLSX() {
+  if (window.XLSX) return window.XLSX;
+  await new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+    script.onload = resolve;
+    script.onerror = reject;
+    document.head.appendChild(script);
+  });
+  return window.XLSX;
+}
+
+async function exportOverviewXLSX(allVehicles) {
+  try {
+    const ctx = await ovPrepare(allVehicles);
+    if (!ctx) return;
+    const XLSX = await getXLSX();
+    const wb = XLSX.utils.book_new();
+
+    ctx.kinds.forEach(k => {
+      const aoa = ovBuildAoa(k, ctx.data[k]);
+      const ws  = XLSX.utils.aoa_to_sheet(aoa);
+      ws["!cols"] = OV[k].cols.map((c, i) => ({
+        wch: Math.max(10, ...aoa.slice(0, 60).map(r => String(r[i] ?? "").length).map(n => Math.min(n, 40)))
+      }));
+      const name = t("ov_kind_short_" + k).replace(/[\\/?*[\]:]/g, " ").slice(0, 31);
+      XLSX.utils.book_append_sheet(wb, ws, name);
+    });
+
+    XLSX.writeFile(wb, `${ovFileBase(ctx)}.xlsx`);
+    showToast(t("report_xlsx_downloaded"), "success");
+  } catch (e) {
+    console.error("Overview xlsx error:", e);
+    showToast(`${t("error")}: ${e.message}`, "error");
+  } finally {
+    setStatus("");
+  }
+}
+
+async function exportOverviewCSV(allVehicles) {
+  try {
+    const ctx = await ovPrepare(allVehicles);
+    if (!ctx) return;
+
+    // Brojevi sa zapetom kao decimalnim separatorom (sr-RS Excel), ";" kao separator kolona
+    const cell = (v) => csvEscape(typeof v === "number" ? String(v).replace(".", ",") : v);
+    const lines = [];
+    ctx.kinds.forEach(k => {
+      lines.push(csvEscape(t("ov_kind_" + k)));
+      ovBuildAoa(k, ctx.data[k]).forEach(r => lines.push(r.map(cell).join(";")));
+      lines.push("");
+    });
+
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement("a");
+    a.href     = url;
+    a.download = `${ovFileBase(ctx)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(t("report_csv_downloaded"), "success");
+  } catch (e) {
+    console.error("Overview csv error:", e);
+    showToast(`${t("error")}: ${e.message}`, "error");
+  } finally {
+    setStatus("");
+  }
 }
 
 // ── UTILS ─────────────────────────────────────────────────────
