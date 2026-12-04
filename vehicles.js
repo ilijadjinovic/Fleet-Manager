@@ -1987,12 +1987,12 @@ function bindServiceReceipt(p, { servicers, existing = {}, ignoreId = null, cost
   };
 
   // Stavke sa računa → polje "Opis radova" (ne briše ono što je korisnik sam ukucao)
-  const fmt = (n) => Number(n).toLocaleString("sr-RS", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmt = (n) => Number(n).toLocaleString("sr-Latn-RS", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const fillDesc = (items) => {
     const el = $id(descId);
     if (!el || !items.length) return;
     const lines = items.map(it => {
-      const qty = it.quantity != null ? Number(it.quantity).toLocaleString("sr-RS", { maximumFractionDigits: 3 }) : "";
+      const qty = it.quantity != null ? Number(it.quantity).toLocaleString("sr-Latn-RS", { maximumFractionDigits: 3 }) : "";
       const price = it.unitPrice != null ? fmt(it.unitPrice) : "";
       const tot = it.total != null ? fmt(it.total) : "";
       return `• ${it.name || "—"}${qty ? ` — ${qty} × ${price}` : ""}${tot ? ` = ${tot}` : ""}`;
@@ -2041,7 +2041,7 @@ function bindServiceReceipt(p, { servicers, existing = {}, ignoreId = null, cost
     try {
       const dup = await findReceiptDuplicate(S.companyId, qr.pfr, { ignoreId });
       if (dup) {
-        const when = dup.createdAt?.toDate ? dup.createdAt.toDate().toLocaleDateString("sr-RS") : "—";
+        const when = dup.createdAt?.toDate ? dup.createdAt.toDate().toLocaleDateString("sr-Latn-RS") : "—";
         const who = [dup.driverName, dup.vehiclePlate].filter(Boolean).join(", ") || "—";
         setStatus(t("receipt_duplicate_detail", { pfr: qr.pfr, date: when, who }), "error");
         return;
@@ -2122,7 +2122,7 @@ async function checkServiceReceipt(p, ignoreId) {
   try {
     const dup = await findReceiptDuplicate(S.companyId, norm, { ignoreId });
     if (dup) {
-      const when = dup.createdAt?.toDate ? dup.createdAt.toDate().toLocaleDateString("sr-RS") : "—";
+      const when = dup.createdAt?.toDate ? dup.createdAt.toDate().toLocaleDateString("sr-Latn-RS") : "—";
       const who = [dup.driverName, dup.vehiclePlate].filter(Boolean).join(", ") || "—";
       showToast(t("receipt_duplicate_detail", { pfr: norm, date: when, who }), "error");
       return { ok: false };

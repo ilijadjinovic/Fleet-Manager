@@ -211,7 +211,7 @@ export function entryDetailHTML(e) {
 
 // ── DETALJI SERVISA ───────────────────────────────────────────
 const money2 = (v) => v != null && v !== "" && !isNaN(v)
-  ? Number(v).toLocaleString("sr-RS", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  ? Number(v).toLocaleString("sr-Latn-RS", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   : "—";
 
 // Stavke sa računa: obični redovi (bez <table> i skrolujućeg omotača), da se

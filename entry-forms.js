@@ -71,7 +71,7 @@ function showError(id, msg) {
 }
 
 function duplicateMessage(pfr, existing) {
-  const when = existing?.createdAt?.toDate ? existing.createdAt.toDate().toLocaleDateString("sr-RS") : "—";
+  const when = existing?.createdAt?.toDate ? existing.createdAt.toDate().toLocaleDateString("sr-Latn-RS") : "—";
   const who = [existing?.driverName, existing?.vehiclePlate].filter(Boolean).join(", ") || "—";
   return t("receipt_duplicate_detail", { pfr, date: when, who });
 }
@@ -132,12 +132,12 @@ export function bindCostScanner(p, notesId = `${p}-notes`) {
   let autoNotes = "";   // tekst koji je aplikacija sama upisala u napomenu
 
   // Stavke sa računa → polje "Napomena" (ne briše ono što je korisnik sam ukucao)
-  const fmt = (n) => Number(n).toLocaleString("sr-RS", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmt = (n) => Number(n).toLocaleString("sr-Latn-RS", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const fillNotes = (items) => {
     const el = document.getElementById(notesId);
     if (!el || !items.length) return;
     const lines = items.map(it => {
-      const qty = it.quantity != null ? Number(it.quantity).toLocaleString("sr-RS", { maximumFractionDigits: 3 }) : "";
+      const qty = it.quantity != null ? Number(it.quantity).toLocaleString("sr-Latn-RS", { maximumFractionDigits: 3 }) : "";
       const price = it.unitPrice != null ? fmt(it.unitPrice) : "";
       const tot = it.total != null ? fmt(it.total) : "";
       return `• ${it.name || "—"}${qty ? ` — ${qty} × ${price}` : ""}${tot ? ` = ${tot}` : ""}`;

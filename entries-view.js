@@ -46,7 +46,7 @@ export function esc(s) {
 }
 
 function locale() {
-  return getCurrentLang() === "sr" ? "sr-RS" : "en-GB";
+  return getCurrentLang() === "sr" ? "sr-Latn-RS" : "en-GB";
 }
 
 export function fmtNum(n, maxDigits = 0) {

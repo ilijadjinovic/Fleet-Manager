@@ -239,7 +239,7 @@ export function summarizeAssignments(assignments, tripsByAssignment, entriesByAs
 
 // ── ISTORIJA VOŽNJI — grupisano po mesecu, na osnovu startDate ──
 function renderHistorySection(pastAssignments, tripsByAssignment, entriesByTrip, entriesByAssignment) {
-  const locale = getCurrentLang() === "en" ? "en-GB" : "sr-RS";
+  const locale = getCurrentLang() === "en" ? "en-GB" : "sr-Latn-RS";
 
   // Grupiši po mesecu/godini početka zaduženja (startDate)
   const groups = new Map(); // "YYYY-MM" -> { date, items: [] }

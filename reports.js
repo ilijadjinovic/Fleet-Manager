@@ -753,27 +753,79 @@ function drawTableRow(pdf, cols, values, y, shade = false) {
   return y + 6;
 }
 
-// Naslovna linija pojedinačnog unosa (gorivo / trošak / servis): istaknuta —
-// svetlo plava traka, tamna crta sa leve strane, podebljan tekst. Iznos je
-// poslednja kolona, desno poravnat u istoj liniji kao iznosi stavki računa.
+// Naslovna linija pojedinačnog unosa (gorivo / trošak / servis / pregled):
+// istaknuta — svetlo plava traka, tamna crta sa leve strane, podebljan tekst.
+// Iznos je poslednja kolona, desno poravnat u istoj liniji kao iznosi stavki.
+// Vrednost kolone može biti:
+//   • običan tekst  — ako ne stane u kolonu, prelama se u najviše 2 reda
+//   • { text, sub } — podebljan tekst, a ispod njega manji sivi red (npr. marka i model)
+// Traka je viša samo kad neka kolona ima drugi red.
 function drawEntryRow(pdf, cols, values, y) {
-  y = checkPageBreak(pdf, y, 22);   // naslov ne ostaje sam na dnu strane
+  y = checkPageBreak(pdf, y, 28);   // naslov ne ostaje sam na dnu strane
   y += 1.5;                          // razmak od prethodnog unosa
-  pdf.setFillColor(228, 235, 250);
-  pdf.rect(M, y - 4.2, PW, 6.6, "F");
-  pdf.setFillColor(26, 39, 68);
-  pdf.rect(M, y - 4.2, 1.4, 6.6, "F");
+
   pdf.setFont(REPORT_FONT, "bold");
   pdf.setFontSize(8.5);
-  pdf.setTextColor(26, 39, 68);
+  const cells = cols.map(([, width, align], i) => {
+    const v = values[i];
+    const raw = (v && typeof v === "object") ? v.text : v;
+    const text = String(raw ?? "—").replace(/\s*[\r\n]+\s*/g, " ");
+    if (align === "r") return { align, lines: [text], sub: null };
+
+    const maxW = width - 2;
+    let lines = pdf.splitTextToSize(text, maxW);
+    if (lines.length > 2) {
+      lines = lines.slice(0, 2);
+      let l = lines[1];
+      while (l.length > 1 && pdf.getTextWidth(l + "…") > maxW) l = l.slice(0, -1);
+      lines[1] = l + "…";
+    }
+    let sub = null;
+    if (v && typeof v === "object" && v.sub) {
+      pdf.setFontSize(7.5);
+      sub = pdf.splitTextToSize(String(v.sub), maxW);
+      if (sub.length > 2) {
+        sub = sub.slice(0, 2);
+        let l = sub[1];
+        while (l.length > 1 && pdf.getTextWidth(l + "…") > maxW) l = l.slice(0, -1);
+        sub[1] = l + "…";
+      }
+      pdf.setFontSize(8.5);
+      lines = [fitText(pdf, text, maxW)];
+    }
+    return { align, lines, sub };
+  });
+
+  // Visina trake: osnovni red + dodatni redovi (prelomljen tekst ili marka/model ispod)
+  const extra = Math.max(...cells.map(c =>
+    (c.lines.length - 1) * 4.2 + (c.sub ? 4.2 + (c.sub.length - 1) * 3.6 : 0)));
+  const h = 6.6 + extra;
+
+  pdf.setFillColor(228, 235, 250);
+  pdf.rect(M, y - 4.2, PW, h, "F");
+  pdf.setFillColor(26, 39, 68);
+  pdf.rect(M, y - 4.2, 1.4, h, "F");
+
   let x = M + 3.5;
-  cols.forEach(([, width, align], i) => {
-    const val = String(values[i] ?? "—").replace(/\s*[\r\n]+\s*/g, " ");
-    if (align === "r") pdf.text(val, M + PW - 2, y, { align: "right" });
-    else pdf.text(fitText(pdf, val, width - 2), x, y);
+  cols.forEach(([, width], i) => {
+    const c = cells[i];
+    pdf.setFont(REPORT_FONT, "bold");
+    pdf.setFontSize(8.5);
+    pdf.setTextColor(26, 39, 68);
+    if (c.align === "r") {
+      pdf.text(c.lines[0], M + PW - 2, y, { align: "right" });
+    } else {
+      c.lines.forEach((line, k) => pdf.text(line, x, y + k * 4.2));
+      if (c.sub) {
+        pdf.setFont(REPORT_FONT, "normal");
+        pdf.setFontSize(7.5);
+        pdf.setTextColor(100);
+        c.sub.forEach((line, k) => pdf.text(line, x, y + 4.2 + k * 3.6));
+      }
+    }
     x += width;
   });
-  return y + 6;
+  return y + h - 0.6;
 }
 
 function checkPageBreak(pdf, y, needed = 10) {
@@ -1630,10 +1682,10 @@ const OV = {
     cols: [
       { label: () => t("report_pdf_col_date"),     w: 26, get: (d) => formatDateSr(d.serviceDate) },
       { label: () => t("ov_col_time"),             get: (d) => ovTime(d) },
-      { label: () => t("ov_col_vehicle"),          w: 26, get: (d) => ovPlate(d) },
+      { label: () => t("ov_col_vehicle"),          w: 30, get: (d) => ovPlate(d), sub: (d) => ovCar(d) },
       { label: () => t("ov_col_car"),              get: (d) => ovCar(d) },
-      { label: () => t("report_pdf_col_kind"),     w: 36, get: (d) => serviceTypeLabel(d.serviceType || "") },
-      { label: () => t("report_pdf_col_km"),       w: 18, get: (d) => ovKm(d.km), raw: (d) => ovNum(d.km) },
+      { label: () => t("report_pdf_col_kind"),     w: 34, get: (d) => serviceTypeLabel(d.serviceType || "") },
+      { label: () => t("report_pdf_col_km"),       w: 16, get: (d) => ovKm(d.km), raw: (d) => ovNum(d.km) },
       { label: () => t("report_pdf_col_workshop"), w: 34, get: (d) => d.workshop || "—" },
       { label: () => t("report_pdf_col_driver"),   get: (d) => d.linkedDriverName || "" },
       { label: () => t("ov_col_status"),           w: 20, get: (d) => t("service_status_" + effectiveServiceStatus(d)) },
@@ -1649,14 +1701,14 @@ const OV = {
     cols: [
       { label: () => t("report_pdf_col_date"),         w: 26, get: (d) => formatDateSr(d.createdAt) },
       { label: () => t("ov_col_time"),                 get: (d) => ovTime(d) },
-      { label: () => t("ov_col_vehicle"),              w: 26, get: (d) => ovPlate(d) },
+      { label: () => t("ov_col_vehicle"),          w: 30, get: (d) => ovPlate(d), sub: (d) => ovCar(d) },
       { label: () => t("ov_col_car"),                  get: (d) => ovCar(d) },
-      { label: () => t("report_pdf_col_fuel"),         w: 24, get: (d) => d.fuelType ? t("fuel_" + d.fuelType) : "—" },
-      { label: () => t("ov_col_liters"),               w: 20, liters: true,
+      { label: () => t("report_pdf_col_fuel"),         w: 22, get: (d) => d.fuelType ? t("fuel_" + d.fuelType) : "—" },
+      { label: () => t("ov_col_liters"),               w: 18, liters: true,
         get: (d) => d.fuelAmount ? Number(d.fuelAmount).toFixed(2) + " L" : "—", raw: (d) => ovNum(d.fuelAmount) },
-      { label: () => t("report_pdf_col_price_per_l"),  w: 24,
+      { label: () => t("report_pdf_col_price_per_l"),  w: 22,
         get: (d) => d.pricePerL ? Number(d.pricePerL).toFixed(2) : "—", raw: (d) => ovNum(d.pricePerL) },
-      { label: () => t("report_pdf_col_station"),      w: 40, get: (d) => d.fuelStation || "—" },
+      { label: () => t("report_pdf_col_station"),      w: 42, get: (d) => d.fuelStation || "—" },
       { label: () => t("report_pdf_col_km"),           get: (d) => ovKm(d.currentKm), raw: (d) => ovNum(d.currentKm) },
       { label: () => t("report_pdf_col_driver"),       get: (d) => d.driverName || "" },
       { label: () => t("trip_fuel_receipt"),           get: (d) => d.receiptNo || "" },
@@ -1671,12 +1723,12 @@ const OV = {
     cols: [
       { label: () => t("report_pdf_col_date"),   w: 26, get: (d) => formatDateSr(d.createdAt) },
       { label: () => t("ov_col_time"),           get: (d) => ovTime(d) },
-      { label: () => t("ov_col_vehicle"),        w: 26, get: (d) => ovPlate(d) },
+      { label: () => t("ov_col_vehicle"),          w: 30, get: (d) => ovPlate(d), sub: (d) => ovCar(d) },
       { label: () => t("ov_col_car"),            get: (d) => ovCar(d) },
-      { label: () => t("report_pdf_col_kind"),   w: 34, get: (d) => ({
+      { label: () => t("report_pdf_col_kind"),   w: 32, get: (d) => ({
           fault: t("incident_fault"), damage: t("incident_damage"),
           accident: t("incident_accident"), other: t("incident_other") }[d.type] || d.type || "—") },
-      { label: () => t("ov_col_status"),         w: 24, get: (d) => ({
+      { label: () => t("ov_col_status"),         w: 22, get: (d) => ({
           open: t("incident_status_open"), in_progress: t("incident_status_in_progress"),
           closed: t("incident_status_closed") }[d.status] || d.status || "—") },
       { label: () => t("report_pdf_col_driver"), w: 40, get: (d) => d.driverName || "—" },
@@ -1693,10 +1745,10 @@ const OV = {
     cols: [
       { label: () => t("report_pdf_col_date"),   w: 26, get: (d) => formatDateSr(d.createdAt) },
       { label: () => t("ov_col_time"),           get: (d) => ovTime(d) },
-      { label: () => t("ov_col_vehicle"),        w: 26, get: (d) => ovPlate(d) },
+      { label: () => t("ov_col_vehicle"),          w: 30, get: (d) => ovPlate(d), sub: (d) => ovCar(d) },
       { label: () => t("ov_col_car"),            get: (d) => ovCar(d) },
-      { label: () => t("report_pdf_col_kind"),   w: 40, get: (d) => COST_META[d.type] ? t(COST_META[d.type].label) : (d.type || "—") },
-      { label: () => t("report_pdf_col_km"),     w: 22, get: (d) => ovKm(d.currentKm), raw: (d) => ovNum(d.currentKm) },
+      { label: () => t("report_pdf_col_kind"),   w: 38, get: (d) => COST_META[d.type] ? t(COST_META[d.type].label) : (d.type || "—") },
+      { label: () => t("report_pdf_col_km"),     w: 20, get: (d) => ovKm(d.currentKm), raw: (d) => ovNum(d.currentKm) },
       { label: () => t("report_pdf_col_driver"), w: 46, get: (d) => d.driverName || "—" },
       { label: () => t("ov_col_merchant"),       get: (d) => d.merchant || "" },
       { label: () => t("report_pdf_location_label"), get: (d) => d.location || "" },
@@ -1865,7 +1917,7 @@ function ovDrawKind(pdf, kind, docs, y, withDetails) {
   ovGroupByMonth(kind, docs).forEach(g => {
     y = ovDrawMonthBand(pdf, g.label, y);
     g.docs.forEach(d => {
-      y = drawEntryRow(pdf, cols, pdfCols.map(c => c.get(d)), y);
+      y = drawEntryRow(pdf, cols, pdfCols.map(c => c.sub ? { text: c.get(d), sub: c.sub(d) } : c.get(d)), y);
       if (withDetails) {
         y = def.detail === "incident" ? ovIncidentDetail(pdf, d, y) : drawEntryDetails(pdf, def.detail, d, y);
       }
